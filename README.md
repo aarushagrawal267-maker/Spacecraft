@@ -1,5 +1,8 @@
 # Heliograph — Spacecraft Telemetry Anomaly Detection
 
+**Live demo:** https://huggingface.co/spaces/agrawalaarush08/heliograph (browser demo: a viewer of the stored
+reference results for all 7 methods and 81 channels; the full app runs locally)
+
 Heliograph is a locally runnable research platform for **anomaly detection in real spacecraft telemetry**
 from NASA's **SMAP** satellite and the **Mars Science Laboratory (Curiosity)** rover. It trains per-channel
 **LSTM forecasters**, scores their prediction errors, applies **nonparametric dynamic thresholding**, and lets
@@ -27,10 +30,10 @@ full evaluation suite.
 7. [Project structure](#project-structure)
 8. [Testing](#testing)
 9. [Reproducing the experiments](#reproducing-the-experiments)
-10. [Deployment (Docker / Hugging Face Spaces)](#deployment-docker--hugging-face-spaces)
+10. [Deployment (browser demo / Docker)](#deployment-browser-demo--docker)
 11. [Configuration](#configuration)
 12. [Troubleshooting](#troubleshooting)
-13. [Acceptance status](#acceptance-status)
+13. [Project status and verification](#project-status-and-verification)
 14. [Limitations, references and licence](#limitations-references-and-licence)
 
 ---
@@ -315,9 +318,21 @@ across platforms and PyTorch builds.
 
 ---
 
-## Deployment (Docker / Hugging Face Spaces)
+## Deployment (browser demo / Docker)
 
-`deploy/huggingface/Dockerfile` builds one CPU container in which FastAPI serves the API and the built UI on
+**Browser demo.** The [live demo](https://huggingface.co/spaces/agrawalaarush08/heliograph) is a static page built
+by `deploy/browser/build.py`. It shows the stored reference results from `reference/` (benchmark scores, and for
+every channel and method the model forecast, smoothed error, dynamic thresholds, detected intervals and expert
+labels). It trains and computes nothing; the telemetry is not copied into it but downloaded in the browser from the
+same pinned public GitHub copy of the benchmark that setup uses. Static Spaces are free:
+
+```bash
+backend/.venv/bin/python deploy/browser/build.py --out build/browser-demo
+pip install huggingface_hub && hf auth login
+backend/.venv/bin/python deploy/browser/build.py --out build/browser-demo --space <your-username>/heliograph
+```
+
+**Full app in Docker.** `deploy/huggingface/Dockerfile` builds one CPU container in which FastAPI serves the API and the built UI on
 port 7860. The image downloads and verifies the benchmark and imports the reference results at build time.
 
 Run it locally (from the project root, with Docker installed):
@@ -327,8 +342,10 @@ docker build -f deploy/huggingface/Dockerfile -t heliograph .
 docker run --rm -p 7860:7860 heliograph      # then open http://localhost:7860  (API docs: /api/docs)
 ```
 
-To publish it as a free Hugging Face Space, use the upload script (it needs your own Hugging Face account and a
-token with **write** permission from <https://huggingface.co/settings/tokens>):
+To publish the full app as a Hugging Face Docker Space, use the upload script (it needs a Hugging Face account and a
+token with **write** permission from <https://huggingface.co/settings/tokens>). Hugging Face currently requires a
+PRO subscription to run Docker Spaces, even on the basic CPU hardware; without one, creating the Space fails with
+HTTP 402.
 
 ```bash
 pip install huggingface_hub
@@ -337,12 +354,12 @@ python deploy/huggingface/publish.py --space <your-username>/heliograph --dry-ru
 python deploy/huggingface/publish.py --space <your-username>/heliograph
 ```
 
-The script creates the Space (Docker SDK, free CPU) if needed, puts `deploy/huggingface/Dockerfile` and
+The script creates the Space (Docker SDK, basic CPU) if needed, puts `deploy/huggingface/Dockerfile` and
 `deploy/huggingface/README.md` (the Space card) at its root, and uploads the project. Use it instead of a plain
 `git push` to the Space: the repository contains about 800 binary files (checkpoints, arrays, screenshots) and the
 Hub rejects binary files pushed with git unless they are stored in Git LFS / Xet; the upload API handles that for
-you. The first build takes about 10-15 minutes. A free CPU Space restarts when idle, so experiments trained there
-are not kept; the reference results are always available.
+you. The first build takes about 10-15 minutes. A CPU Space restarts when idle, so experiments trained there are not
+kept; the reference results are always available.
 
 ---
 
@@ -353,7 +370,7 @@ Environment variables (all optional):
 | Variable | Default | Meaning |
 |---|---|---|
 | `HELIOGRAPH_DEVICE` | `auto` | `auto`, `cpu` or `cuda` (also `start.ps1 -Device`) |
-| `HELIOGRAPH_TORCH_THREADS` | torch default | CPU threads per training process |
+| `HELIOGRAPH_TORCH_THREADS` | min(2, CPU cores ÷ workers) | CPU threads per training process. Small LSTMs gain little from more threads, and a higher value can stall training on a busy machine |
 | `HELIOGRAPH_MAX_CONCURRENT_JOBS` | `1` | experiments running at the same time |
 | `HELIOGRAPH_DATA_DIR` / `HELIOGRAPH_DB_PATH` / `HELIOGRAPH_ARTIFACTS_DIR` | project folders | storage locations |
 | `KAGGLE_USERNAME` / `KAGGLE_KEY` | — | optional Kaggle credentials for the download |
@@ -375,49 +392,37 @@ For low-memory laptops, use the **Quick** profile and a few channels per experim
 
 ---
 
-## Acceptance status
+## Project status and verification
 
-<!-- ACCEPTANCE:START -->
-Status of every acceptance criterion from the project brief, as verified during development
-(Linux cloud container, 4 CPU cores, no GPU). **PASS** means tested and observed; **NOT VERIFIED** means it
-could not be executed in the build environment.
+What has been checked, and how. Everything below was run on Linux (4 CPU cores, no GPU).
 
-| # | Criterion | Status | Evidence |
-|---|---|---|---|
-| 1 | The application starts successfully on Windows | **NOT VERIFIED** | No Windows machine was available. `setup.ps1`, `start.ps1` and `stop.ps1` parse without errors in PowerShell 7.4 and avoid PowerShell 7-only syntax (they target Windows PowerShell 5.1). The same backend/frontend start commands were run on Linux. Please run the check below. |
-| 2 | Frontend and backend communicate | PASS | All 6 Playwright workflows drive the UI through the Vite proxy to FastAPI |
-| 3 | Real SMAP and MSL data can be loaded | PASS | 81 channels / 162 telemetry files acquired, SHA-256 manifest written; counts reproduce the Telemanom README (429,735 / 66,709 evaluated values) |
-| 4 | Annotations correctly interpreted | PASS | Unit tests for parsing and merging; every test length equals `num_values`; 105 → 104 sequences after merging `P-2` (disclosed) |
-| 5 | The LSTM can be trained locally | PASS (Linux CPU) | Reference run: 81/81 channels trained (3.54 h CPU in total); a Quick LSTM is trained through the UI in the Playwright test |
-| 6 | Actual telemetry predictions are generated | PASS | Live inference from a bundled checkpoint reproduces the stored predictions exactly (max difference 0.0) |
-| 7 | Anomaly scores come from real model outputs | PASS | Scores are absolute forecast/reconstruction errors of the trained models; the label-leakage tests pass |
-| 8 | The thresholding method works | PASS | 11 unit tests (spike detection, inverse pass, scale guard, pruning, exact zone tiling, streaming = offline) |
-| 9 | Detected intervals can be inspected | PASS | Investigation page and API detail endpoint; Playwright workflow |
-| 10 | Results can be compared with reference annotations | PASS | Per-label detected/missed, delay, IoU; event-wise and point-wise metrics |
-| 11 | Evaluation metrics are calculated from real results | PASS | Metric code unit-tested against hand-computed cases; the results table is generated from the database |
-| 12 | The dashboard displays actual application data | PASS | All overview figures come from SQL queries; a fresh database shows "No models evaluated yet" (asserted in Playwright) |
-| 13 | Experiment history is saved | PASS | SQLite persistence test across a backend restart, including recovery of interrupted jobs; reference bundle imported into a fresh database |
-| 14 | Important features pass automated tests | PASS | 63 pytest (45 unit, 18 integration on real data), 8 Vitest, 6 Playwright end-to-end — all passing |
-| 15 | No critical runtime errors | PASS (Linux) | 567/567 reference channel runs succeeded; no browser console errors on any page |
-| 16 | Documentation explains how to run and reproduce | PASS | This README plus `docs/` (dataset, methodology, architecture, limitations, references) and the in-app Research page |
+| Area | How it was verified |
+|---|---|
+| Real SMAP and MSL data | 81 channels / 162 telemetry files installed and recorded in a SHA-256 manifest; the counts reproduce the Telemanom README (429,735 / 66,709 evaluated values) |
+| Anomaly labels | Unit tests for parsing and merging; every test length equals `num_values`; 105 → 104 sequences after merging `P-2` (see [docs/dataset.md](docs/dataset.md)) |
+| LSTM training | Reference run: 81/81 channels trained (3.54 h of CPU time in total); a Quick LSTM is trained through the UI in an end-to-end test |
+| Predictions and scores | Live inference from a bundled checkpoint reproduces the stored predictions exactly (max difference 0.0); scores are the absolute forecast/reconstruction errors of the trained models, and label-leakage tests pass |
+| Thresholding | 11 unit tests (spike detection, inverse pass, scale guard, pruning, exact zone tiling, streaming = offline) |
+| Inspection and comparison with labels | Investigation page and API detail endpoint; per-label detected/missed, delay and IoU; event-wise and point-wise metrics, unit-tested against hand-computed cases |
+| Dashboard and history | All overview figures come from SQL queries; experiment history survives a backend restart, including recovery of interrupted jobs |
+| Automated tests | 68 pytest (48 unit, 20 integration on real data), 8 Vitest, 6 Playwright end-to-end workflows, all passing |
+| Runtime errors | 567/567 reference channel runs succeeded; no browser console errors on any page |
 
-**Deviations from the approved plan (all deliberate):**
+**Notes on the reference results**
 
-* The cloud build environment could not reach Kaggle (blocked by its network policy), so the reference data
-  came from the pinned GitHub copy. Its label file is byte-identical to the official one, and every file was
-  validated. `setup.ps1` still tries Kaggle first.
-* The reference LSTM used the **standard** profile (64 units, ≤ 20 epochs) rather than the full paper profile, to
+* The reference results were computed on the pinned GitHub copy of the dataset. Its label file is byte-identical to
+  the official one and every file passed validation. Setup tries Kaggle first.
+* The reference LSTM uses the **standard** profile (64 units, ≤ 20 epochs) rather than the full paper profile, to
   keep CPU time reasonable. The paper profile is available in the laboratory.
-* Plotly.js is the only chart library (Recharts was not added). API types in the frontend are hand-written
-  rather than generated.
 
-**Windows check to run once** (about 10 minutes plus downloads):
+**Windows.** The Windows scripts (`setup.ps1`, `start.ps1`, `stop.ps1`) target Windows PowerShell 5.1 and parse
+without errors in PowerShell 7.4, but they have not yet been run on a Windows machine. To check them (about
+10 minutes plus downloads):
 
 1. `.\setup.ps1 -DownloadData` ends with "Setup complete".
 2. `.\start.ps1` opens <http://localhost:5173>, and the top bar shows "Benchmark loaded".
 3. In the Model Laboratory, train the LSTM forecaster with the Quick profile on one channel, then open it in the Detection Centre.
 4. `.\stop.ps1` reports "Heliograph stopped".
-<!-- ACCEPTANCE:END -->
 
 ---
 
